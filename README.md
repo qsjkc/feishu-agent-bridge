@@ -92,5 +92,7 @@ feishu-agent-bridge control
 - 需要给网页或手机接入时，由入口验证操作者并限定项目、收件人和动作。本地智能体以启动用户的权限运行。对外发信要求明确的收件人和正文，桥接可以引用同一任务已成功的完整模型答复。
 - 相同任务和参数会返回已有操作记录。模型操作需要明确重跑时才加 `--new-attempt`。中断的运行可能停在 `started`。发信回执不确定时记录 `unknown` 并停止自动重发，应先检查目标会话。
 - 自动化测试：`python -m unittest discover -s tests -v`。测试用本地子进程和模拟服务覆盖协议、时间边界、重复请求、错误与回执。正式接入时，还需在自己的飞书租户、模型账号、邮箱和手机上验证实际送达。
+- Windows 和 Linux 均已跑通上述 28 项测试和离线演示。另在 Windows 临时目录用真实账号验证了 Antigravity CLI 和 Grok Build 中文社区版的问候与最终答复提取。Codex、Claude Code、Gemini CLI 和 Cursor Agent 的验证使用本地模拟子进程。
+- 若要在自己的 GitHub 仓库持续运行测试，可将 [GitHub Actions 模板](examples/github-actions.yml) 放到 `.github/workflows/test.yml`。模板覆盖 Windows、Ubuntu 和两个 Python 版本。
 
 本项目为独立社区工具，以 [MIT 许可证](LICENSE) 发布。
