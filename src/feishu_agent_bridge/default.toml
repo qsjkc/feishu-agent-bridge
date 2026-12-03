@@ -1,0 +1,45 @@
+[bridge]
+state_dir = ".bridge-state"  # Relative to this configuration file
+default_agent = "codex"
+lark_cli = "lark-cli"
+poll_seconds = 60
+
+[schedule]
+timezone = "+08:00"         # Fixed UTC offset or IANA name, e.g. Europe/Paris
+start = "10:00"             # Inclusive
+end = "21:00"               # Exclusive; use 24:00 for the end of the day
+
+[agents.codex]
+kind = "codex"
+
+[agents.claude]
+kind = "claude"
+
+[agents.gemini]
+kind = "gemini"
+
+[agents.cursor]
+kind = "cursor"
+
+[agents.grok]
+kind = "grok"
+
+[agents.antigravity]
+kind = "antigravity"
+
+[channels.terminal]
+kind = "console"
+
+# [channels.mobile]
+# kind = "webhook"
+# url_env = "BRIDGE_WEBHOOK_URL"
+# bearer_env = "BRIDGE_WEBHOOK_TOKEN"
+#
+# [channels.email]
+# kind = "smtp"
+# host = "smtp.example.org"
+# port = 465
+# tls = "ssl"
+# sender = "bridge@example.org"
+# recipient = "owner@example.org"
+# password_env = "BRIDGE_SMTP_PASSWORD"

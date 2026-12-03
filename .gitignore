@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+bridge.toml
+.bridge-state/
+*.db
+*.sqlite*
+*.dpapi
+*.log
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.DS_Store
