@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from feishu_agent_bridge import feishu
-from feishu_agent_bridge.feishu import FeishuCLI, FeishuError
+from feishu_agent_bridge.feishu import FeishuCLI, FeishuError, FeishuSenderUnavailable, FeishuSendRejected
 
 
 OWNER = "ou_fixture_owner"
@@ -155,6 +155,79 @@ class FeishuTests(unittest.TestCase):
                 with self.subTest(code=code), patch.object(subprocess, "run", return_value=proc), self.assertRaises(FeishuError) as exc:
                     client.owner_id()
                 self.assertNotIn("private details", str(exc.exception))
+
+    def test_bound_bot_sends_to_group_only_as_its_own_app(self):
+        auth = {"appId": "cli_sample", "identities": {"bot": {"available": True}}}
+        receipt = {"identity": "bot", "data": {"message_id": "om_receipt", "chat_id": "oc_group"}}
+        with patch.object(self.cli, "_call", side_effect=[auth, receipt]) as call:
+            self.assertEqual(self.cli.send_text("oc_group", "sample", "stable", bot_app_id="cli_sample"), "om_receipt")
+            check, send = call.call_args_list
+            self.assertEqual(check.args, ("auth", "status", "--json"))
+            self.assertEqual(send.args[:6], ("im", "+messages-send", "--as", "bot", "--chat-id", "oc_group"))
+            self.assertEqual(send.args[send.args.index("--idempotency-key") + 1], "stable")
+            self.assertEqual(json.loads(send.kwargs["body"]), {"text": "sample"})
+        with patch.object(self.cli, "_call") as call, self.assertRaises(ValueError):
+            self.cli.send_text("ou_example", "sample", "key", bot_app_id="cli_sample")
+        call.assert_not_called()
+
+    def test_bot_preflight_failure_never_submits_or_switches_identity(self):
+        for preflight in (
+            {"appId": "cli_other", "identities": {"bot": {"available": True}}},
+            {"appId": "cli_sample", "identities": {"bot": {"available": False}}},
+            {"appId": "cli_sample", "identities": {"user": {"available": True}}},
+            FeishuError("private authorization detail"),
+        ):
+            with patch.object(self.cli, "_call", side_effect=[preflight]) as call:
+                with self.assertRaises(FeishuSenderUnavailable) as exc:
+                    self.cli.send_text("oc_group", "sample", "key", bot_app_id="cli_sample")
+                self.assertNotIn("private", str(exc.exception))
+                self.assertEqual([c.args for c in call.call_args_list], [("auth", "status", "--json")])
+
+    def test_missing_or_conflicting_bot_receipt_stays_unknown(self):
+        auth = {"appId": "cli_sample", "identities": {"bot": {"available": True}}}
+        data = {"message_id": "om_example", "chat_id": "oc_group"}
+        for receipt in (
+            {"identity": "user", "data": data}, {"data": data},
+            {"identity": "bot", "data": {**data, "chat_id": "oc_other"}},
+            {"identity": "bot", "data": {"message_id": "om_example"}},
+            {"identity": "bot", "data": {"chat_id": "oc_group"}},
+        ):
+            with patch.object(self.cli, "_call", side_effect=[auth, receipt]) as call:
+                with self.assertRaises(FeishuError) as exc:
+                    self.cli.send_text("oc_group", "sample", "key", bot_app_id="cli_sample")
+                self.assertIs(type(exc.exception), FeishuError)
+                self.assertEqual(call.call_count, 2)
+        with patch.object(self.cli, "_call", return_value={"identity": "bot", "data": data}):
+            with self.assertRaisesRegex(FeishuError, "unconfirmed"):
+                self.cli.send_text("oc_group", "sample", "key")
+
+    def test_only_structured_send_denials_are_definitive(self):
+        denied = {"ok": False, "error": {"type": "authorization", "code": 230027,
+                  "message": "private details: no permission to operate external chats"}}
+        encoded = json.dumps(denied).encode()
+        with patch.object(feishu, "_binary", return_value=Path("fixture")):
+            noisy = b"warning line\n" + json.dumps(denied, indent=2).encode() + b"\nfinal warning"
+            for returncode, stdout, stderr in ((3, b"", encoded), (3, b"", noisy),
+                                               (3, encoded, b""), (0, encoded, b"")):
+                proc = subprocess.CompletedProcess([], returncode, stdout, stderr)
+                with patch.object(subprocess, "run", return_value=proc) as call:
+                    with self.assertRaisesRegex(FeishuSendRejected, "230027.*external chats") as exc:
+                        self.cli.send_text("oc_group", "sample", "stable")
+                    self.assertNotIn("private details", str(exc.exception))
+                    self.assertEqual(call.call_count, 1)
+            for output in (b"private details 230027", b'{"ok":false,"error":{"code":"230027"}}',
+                           b'{"ok":false,"error":{"code":99991672}}', b'{"data":{"code":230027}}'):
+                proc = subprocess.CompletedProcess([], 3, b"", output)
+                with patch.object(subprocess, "run", return_value=proc), self.assertRaises(FeishuError) as exc:
+                    self.cli.send_text("oc_group", "sample", "stable")
+                self.assertIs(type(exc.exception), FeishuError)
+            proc = subprocess.CompletedProcess([], 3, b"", encoded)
+            with patch.object(subprocess, "run", return_value=proc):
+                with self.assertRaises(FeishuError) as exc:
+                    FeishuCLI().owner_id()
+                self.assertIs(type(exc.exception), FeishuError)
+                with self.assertRaises(FeishuSenderUnavailable):
+                    self.cli.send_text("oc_group", "sample", "stable", bot_app_id="cli_sample")
 
     def test_windows_npm_shim_and_unix_executable_resolution(self):
         with tempfile.TemporaryDirectory() as d:

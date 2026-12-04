@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 import re
@@ -38,6 +38,7 @@ class Config:
     zone: tzinfo
     agents: dict
     channels: dict
+    bot_chats: dict[str, str] = field(default_factory=dict)
 
     def window_start(self, now_ms):
         now = datetime.fromtimestamp(now_ms / 1000, self.zone)
@@ -53,8 +54,17 @@ def load(path):
         data = tomllib.load(source)
     b, schedule = data.get("bridge", {}), data.get("schedule", {})
     agents, channels = data.get("agents", {}), data.get("channels", {})
-    if not all(isinstance(x, dict) for x in (b, schedule, agents, channels)):
-        raise ValueError("Expected TOML tables for bridge, schedule, agents and channels.")
+    feishu = data.get("feishu", {})
+    if not all(isinstance(x, dict) for x in (b, schedule, agents, channels, feishu)):
+        raise ValueError("Expected TOML tables for bridge, schedule, agents, channels and feishu.")
+    bot_chats = feishu.get("bot_chats", {})
+    if not isinstance(bot_chats, dict):
+        raise ValueError("feishu.bot_chats must be a table mapping group chat IDs to app IDs.")
+    for chat_id, app_id in bot_chats.items():
+        if not re.fullmatch(r"oc_[A-Za-z0-9_-]+", chat_id):
+            raise ValueError("Each feishu.bot_chats key must be an exact group chat ID (oc_…).")
+        if not isinstance(app_id, str) or not re.fullmatch(r"cli_[A-Za-z0-9_-]+", app_id):
+            raise ValueError("Each feishu.bot_chats value must be an exact app ID (cli_…).")
     default = b.get("default_agent", "codex")
     for name, spec in (*agents.items(), *channels.items()):
         if not isinstance(spec, dict) or not isinstance(spec.get("kind"), str):
@@ -70,4 +80,5 @@ def load(path):
         raise ValueError("poll_seconds must be a positive integer.")
     state = Path(b.get("state_dir", ".bridge-state")).expanduser()
     return Config((path.parent / state).resolve(), default, b.get("lark_cli", "lark-cli"),
-                  interval, start, end, time_zone(schedule.get("timezone", "+08:00")), agents, channels)
+                  interval, start, end, time_zone(schedule.get("timezone", "+08:00")), agents, channels,
+                  bot_chats)

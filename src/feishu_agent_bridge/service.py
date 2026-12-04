@@ -8,7 +8,7 @@ import uuid
 
 from . import store
 from .agents import run_agent, AgentError
-from .feishu import FeishuError
+from .feishu import FeishuError, FeishuSenderUnavailable, FeishuSendRejected
 from .notify import deliver, DeliveryError, DeliveryRetryable, DeliveryUncertain
 
 
@@ -142,19 +142,33 @@ def run(db, config, feishu, task, agent_name, instruction, project=None, model=N
     return store.operation(db, key)
 
 
-def send(db, feishu, task, target, text, confirm):
+def send(db, feishu, task, target, text, confirm, *, bot_chats=None):
     message = store.message(db, task)
     address = message["chat"] if target == "original" else target
     if not re.fullmatch(r"(?:oc|ou)_[A-Za-z0-9_-]+", address) or not text.strip():
         raise ValueError("A unique Feishu chat/user ID and non-empty text are required.")
+    bot_app_id = (bot_chats or {}).get(address)
     if not confirm:
-        return dict(state="preview", task=message["task"], to=address, text=text)
+        preview = dict(state="preview", task=message["task"], to=address, text=text,
+                       identity="bot" if bot_app_id else "user")
+        if bot_app_id:
+            preview["bot_app_id"] = bot_app_id
+        return preview
     ensure_owner(db, feishu)
-    key, fresh = store.reserve(db, message["task"], "send", address, text)
+    key, fresh = store.reserve_send(db, message["task"], address, text, bot_app_id)
     if fresh:
         try:
-            receipt = feishu.send_text(address, text, key)
+            if bot_app_id:
+                receipt = feishu.send_text(address, text, key, bot_app_id=bot_app_id)
+            else:
+                receipt = feishu.send_text(address, text, key)
             state = "sent"
+        except FeishuSenderUnavailable as exc:
+            state, receipt = "not_sent", str(exc)
+        except FeishuSendRejected as exc:
+            state, receipt = "rejected", str(exc)
+        except FeishuError as exc:
+            state, receipt = "unknown", str(exc)
         except Exception:
             state, receipt = "unknown", "No verified Feishu receipt. Inspect the destination chat before retrying."
         with db:

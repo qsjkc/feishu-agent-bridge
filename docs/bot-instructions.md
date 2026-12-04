@@ -20,8 +20,8 @@ feishu-agent-bridge --config "ABS" run TASK --agent ALIAS --project "PATH" --ins
 完成后先向机主汇报。机主指定“将这次结果发回原会话”时，查 status 确认 OPERATION_ID 属于这个 TASK 且已成功，然后使用同一操作编号发送。original 指原私聊或原群聊。
 feishu-agent-bridge --config "ABS" send TASK --to original --result OPERATION_ID --confirm
 
-机主指定自拟文字时，使用 --text；机主要求预览时省略 --confirm。机主指定其他接收人时，把 original 替换成已核实的用户 open_id（ou_ 开头）或群 chat_id（oc_ 开头）。目标或内容不明确时先询问。
+机主指定自拟文字时，使用 --text。机主要求预览时省略 --confirm，向机主说明收件人、正文和 identity；机器人身份还要说明 bot_app_id。original 解析出的群和显式给出的群 ID 都遵循本机配置的发送身份。机主指定其他接收人时，把 original 替换成已核实的用户 open_id（ou_ 开头）或群 chat_id（oc_ 开头）。目标或内容不明确时先询问。
 feishu-agent-bridge --config "ABS" send TASK --to original --text "TEXT" --confirm
 
-向命令工具传参时，配置路径、项目路径、指令和发送正文各作为独立参数。不要把消息文本拼接进 shell 脚本。收到 sent 和飞书消息回执后才汇报“已发送”。若状态为 unknown，先核对原操作及目标会话。不要自动改写文字或创建新操作重发。
+向命令工具传参时，配置路径、项目路径、指令和发送正文各作为独立参数。不要把消息文本拼接进 shell 脚本。收到 sent 和飞书消息回执后才汇报“已发送”。若状态为 unknown，先核对原操作及目标会话。不要改换发送身份、改写文字或创建新操作自动重发。
 ```

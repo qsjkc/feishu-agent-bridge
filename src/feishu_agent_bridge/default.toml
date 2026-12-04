@@ -4,6 +4,11 @@ default_agent = "codex"
 lark_cli = "lark-cli"
 poll_seconds = 60
 
+# To send to a particular group as the current CLI app's bot, uncomment
+# this table and replace the example IDs with the group's chat ID and app ID.
+# [feishu.bot_chats]
+# oc_example_group = "cli_example_app"
+
 [schedule]
 timezone = "+08:00"         # Fixed UTC offset or IANA name, e.g. Europe/Paris
 start = "10:00"             # Inclusive

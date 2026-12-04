@@ -46,6 +46,10 @@ def open_store(directory):
                 id TEXT PRIMARY KEY, task TEXT NOT NULL, action TEXT NOT NULL,
                 state TEXT NOT NULL, result TEXT NOT NULL, created_ms INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS bot_sends (
+                intent TEXT NOT NULL, operation_id TEXT NOT NULL, app_id TEXT NOT NULL,
+                PRIMARY KEY(intent, operation_id)
+            );
         """)
         yield db
     finally:
@@ -120,3 +124,29 @@ def reserve(db, task, action, *parts):
 
 def operation(db, key):
     return dict(db.execute("SELECT * FROM operations WHERE id=?", (key,)).fetchone())
+
+
+def reserve_send(db, task, address, text, bot_app_id):
+    # The legacy user operation ID is also the stable identity of this exact draft.
+    intent = event_key(task, "send", address, text)
+    key = event_key(intent, "bot", bot_app_id) if bot_app_id else intent
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = db.execute("""
+            SELECT id FROM operations WHERE id IN (
+                SELECT ? UNION ALL SELECT operation_id FROM bot_sends WHERE intent=?
+            ) AND state NOT IN ('rejected', 'not_sent') LIMIT 1
+        """, (intent, intent)).fetchone()
+        if previous:
+            return previous["id"], False
+        # Re-confirming after a local preflight failure is safe. A confirmed
+        # server rejection can be retried under a newly selected identity.
+        claimed = db.execute("""
+            INSERT INTO operations (id,task,action,state,result,created_ms)
+            VALUES (?,?,'send','unknown','',?)
+            ON CONFLICT(id) DO UPDATE SET state='unknown',result=''
+            WHERE operations.state='not_sent'
+        """, (key, task, now_ms())).rowcount
+        if claimed and bot_app_id:
+            db.execute("INSERT OR IGNORE INTO bot_sends VALUES (?,?,?)", (intent, key, bot_app_id))
+    return key, bool(claimed)

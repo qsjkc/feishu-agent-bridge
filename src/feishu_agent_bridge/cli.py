@@ -156,7 +156,8 @@ def command(args):
                     raise ValueError("No successful result with this ID for this task.")
                 text = op["result"]
             client = FeishuCLI(config.lark_cli) if args.confirm else None
-            result = service.send(db, client, args.task, args.to, text, args.confirm)
+            result = service.send(db, client, args.task, args.to, text, args.confirm,
+                                  bot_chats=config.bot_chats)
             show(result)
             return 0 if result["state"] in ("preview", "sent") else 1
     return 0
