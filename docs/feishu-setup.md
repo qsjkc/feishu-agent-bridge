@@ -1,6 +1,6 @@
 # 接入飞书个人私聊和群内 @
 
-桥接用你授权的飞书账号查询个人私聊和群内点名 @ 你的消息。同事可以继续给你本人发消息。完成收件验证后，可以单独启用以你本人身份发送的权限。
+桥接用你授权的飞书账号查询个人私聊和群内点名 @ 你的消息。同事可以继续给你本人发消息。完成收件验证后，可以启用本人身份回信，或配置指定群使用应用机器人发信。
 
 ## 在运行监听的电脑上登录
 
@@ -61,11 +61,24 @@ lark-cli auth login --scope "search:message im:message.reactions:read im:message
 lark-cli auth check --scope "im:message.send_as_user im:message" --json
 ```
 
-用测试任务预览一次回信。去掉 `--confirm` 时只展示收件人和内容。确认 `original` 对应的确是目标会话后，再用第二条命令发出；群内 @ 对应原群聊。在飞书里核对消息及发送身份。[官方 CLI 发送说明](https://github.com/larksuite/cli/blob/main/skills/lark-im/references/lark-im-messages-send.md)
+用测试任务预览一次回信，核对收件人、正文和发送身份 `identity`。`original` 指来信所属的会话，群内 @ 对应原群聊。确认后用第二条命令发出，在飞书里核对消息和发送方。[官方 CLI 发送说明](https://github.com/larksuite/cli/blob/main/skills/lark-im/references/lark-im-messages-send.md)
 
 ```sh
 feishu-agent-bridge --config "ABS" send TASK --to original --text "已收到本次联调消息。"
 feishu-agent-bridge --config "ABS" send TASK --to original --text "已收到本次联调消息。" --confirm
 ```
 
-若返回 `unknown`，先到目标会话核对实际投递结果，避免重复发送。手机端可使用本项目的[Bot 指令模板](bot-instructions.md)继续处理任务。
+## 指定群使用机器人发信
+
+例如，机主在外部项目群里收到了 @，希望用群中的应用机器人回信。在 `bridge.toml` 中逐群填写准确的 `chat_id`，并映射到当前飞书 CLI 配置的应用 ID。飞书私聊的会话 ID 也可能以 `oc_` 开头，填写前请从目标群核实。下面两项均为示例标识。
+
+```toml
+[feishu.bot_chats]
+oc_example_group = "cli_example_app"
+```
+
+1. 在飞书开放平台为该应用开启机器人能力，申请**应用身份**权限 `im:message:send_as_bot`，并发布生效。对于外部群，还需在应用版本的「对外共享」设置中允许机器人被加入外部群，并满足租户管理策略。[外部群机器人配置](https://open.feishu.cn/document/develop-robots/add-bot-to-external-group)
+2. 将该应用机器人加入目标群，确认群内发言权限。个人收件继续沿用原配置，包括来自外部用户的可访问消息。[飞书发送接口](https://open.feishu.cn/document/server-docs/im-v1/message/create)
+3. 使用前面的预览命令。无论 `--to original` 解析到这个群，还是显式指定 `--to oc_example_group`，预览都应显示 `identity` 为 `bot`、`bot_app_id` 为 `cli_example_app`。其他群和单聊默认显示 `identity` 为 `user`。核对后再加 `--confirm`。
+
+`not_sent` 表示机器人身份核验失败，请求尚未提交。修正本机 CLI 配置后可以再次确认。`rejected` 表示飞书明确拒绝了发送。若原用户身份因外部群权限被拒，配好机器人后可对同一草稿再次预览并确认。`unknown` 表示送达情况不明，请到目标会话核对。即使修改了身份配置，同一任务、收件人和正文也会沿用已有的 `sent` 或 `unknown` 记录。手机端操作见[Bot 指令模板](bot-instructions.md)。

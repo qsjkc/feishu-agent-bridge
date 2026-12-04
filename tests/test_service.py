@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from feishu_agent_bridge import service, store
 from feishu_agent_bridge.config import Config
-from feishu_agent_bridge.feishu import FeishuError
+from feishu_agent_bridge.feishu import FeishuError, FeishuSenderUnavailable, FeishuSendRejected
 from feishu_agent_bridge.notify import DeliveryUncertain
 
 
@@ -86,6 +86,50 @@ class WorkflowTests(unittest.TestCase):
         self.poll()
         self.assertEqual(self.notify.call_count, 1)
         self.assertEqual(self.db.execute("SELECT state FROM deliveries").fetchone()[0], "unknown")
+
+    def test_bot_route_preview_and_cross_identity_replay(self):
+        self.incoming("om_item", self.set_time("10:30:00.000"))
+        self.poll()
+        task = self.db.execute("SELECT task FROM messages").fetchone()[0]
+        routes = {"oc_testchat": "cli_example"}
+        for target in ("original", "oc_testchat"):
+            preview = service.send(self.db, None, task, target, "hi", False, bot_chats=routes)
+            self.assertEqual((preview["identity"], preview["bot_app_id"]), ("bot", "cli_example"))
+        for target in ("ou_someone", "oc_another"):
+            preview = service.send(self.db, None, task, target, "hi", False, bot_chats=routes)
+            self.assertEqual(preview["identity"], "user")
+        self.client.send_text.side_effect = [FeishuSendRejected("230027"), "om_reply"]
+        first = service.send(self.db, self.client, task, "original", "hi", True)
+        self.assertEqual(first["state"], "rejected")
+        second = service.send(self.db, self.client, task, "original", "hi", True, bot_chats=routes)
+        self.assertEqual(second["state"], "sent")
+        self.assertNotEqual(first["id"], second["id"])
+        self.client.send_text.assert_called_with("oc_testchat", "hi", second["id"], bot_app_id="cli_example")
+        for new_routes in (routes, {}, {"oc_testchat": "cli_changed"}):
+            cached = service.send(self.db, self.client, task, "oc_testchat", "hi", True, bot_chats=new_routes)
+            self.assertEqual(cached, second)
+        self.assertEqual(self.client.send_text.call_count, 2)
+
+    def test_historical_unknown_send_blocks_new_bot_route(self):
+        self.incoming("om_item", self.set_time("10:30:00.000"))
+        self.poll()
+        task = self.db.execute("SELECT task FROM messages").fetchone()[0]
+        legacy_key, _ = store.reserve(self.db, task, "send", "oc_testchat", "hi")
+        result = service.send(self.db, self.client, task, "original", "hi", True,
+                              bot_chats={"oc_testchat": "cli_example"})
+        self.assertEqual((result["id"], result["state"]), (legacy_key, "unknown"))
+        self.client.send_text.assert_not_called()
+
+    def test_preflight_failure_allows_reconfirm_but_uncertain_write_does_not(self):
+        self.incoming("om_item", self.set_time("10:30:00.000"))
+        self.poll()
+        task = self.db.execute("SELECT task FROM messages").fetchone()[0]
+        routes = {"oc_testchat": "cli_example"}
+        self.client.send_text.side_effect = [FeishuSenderUnavailable("app unavailable"), FeishuError("timeout")]
+        for expected, route in [("not_sent", routes), ("unknown", routes), ("unknown", {})]:
+            result = service.send(self.db, self.client, task, "original", "hi", True, bot_chats=route)
+            self.assertEqual(result["state"], expected)
+        self.assertEqual(self.client.send_text.call_count, 2)
 
     def test_queued_result_survives_lookup_failure_and_destination_change(self):
         self.set_time("10:30:00.000")

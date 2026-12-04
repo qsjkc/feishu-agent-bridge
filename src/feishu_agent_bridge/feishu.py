@@ -15,6 +15,14 @@ class FeishuError(RuntimeError):
     """A diagnostic safe for logs, without message content, identifiers or tokens."""
 
 
+class FeishuSendRejected(FeishuError):
+    """Feishu explicitly denied the text-send request with code 230027."""
+
+
+class FeishuSenderUnavailable(FeishuError):
+    """The configured application bot could not be verified before submitting a send."""
+
+
 _READ_SCOPES = (
     "search:message, im:message.reactions:read, im:message:readonly (or im:message), "
     "im:message.p2p_msg:get_as_user, im:message.group_msg:get_as_user"
@@ -53,6 +61,19 @@ def _id(value: object, prefix: str) -> bool:
     return isinstance(value, str) and re.fullmatch(prefix + r"[A-Za-z0-9_-]+", value) is not None
 
 
+def _check_send_rejection(envelope: object) -> None:
+    if not isinstance(envelope, dict) or envelope.get("ok") is not False:
+        return
+    error = envelope.get("error")
+    if not isinstance(error, dict) or type(error.get("code")) is not int or error["code"] != 230027:
+        return
+    # Use a fixed explanation, never echo stderr, upstream messages, chat IDs or tokens.
+    message = error.get("message")
+    if isinstance(message, str) and "no permission to operate external chats" in message.lower():
+        raise FeishuSendRejected("Feishu rejected the send (230027): no permission to operate external chats.")
+    raise FeishuSendRejected("Feishu rejected the send (230027): insufficient permission.")
+
+
 class FeishuCLI:
     def __init__(self, executable: str = "lark-cli"):
         self.executable = executable
@@ -70,13 +91,26 @@ class FeishuCLI:
             raise FeishuError(f"Feishu CLI timed out. {hint}") from None
         except OSError:
             raise FeishuError(f"Feishu CLI could not start. {hint}") from None
+        sending = args[:2] == ("im", "+messages-send")
         if result.returncode:
             # CLI errors can include the entire request and app/account information.
+            if sending:
+                for stream in (result.stderr, result.stdout):
+                    output = stream.decode("utf-8-sig", errors="replace").lstrip()
+                    # The CLI can print warning lines before its JSON envelope.
+                    for start in re.finditer(r"(?m)^\{", output):
+                        try:
+                            envelope, _ = json.JSONDecoder().raw_decode(output, start.start())
+                        except ValueError:
+                            continue
+                        _check_send_rejection(envelope)
             raise FeishuError(f"Feishu CLI failed (exit {result.returncode}). {hint}")
         try:
             value = json.loads(result.stdout.decode("utf-8-sig"))
         except (ValueError, UnicodeError):
             raise FeishuError(f"Feishu CLI returned invalid JSON. {hint}") from None
+        if sending:
+            _check_send_rejection(value)
         if not isinstance(value, dict) or value.get("ok") is False or value.get("code", 0) != 0:
             raise FeishuError(f"Feishu CLI returned an unsuccessful result. {hint}")
         return value
@@ -162,22 +196,43 @@ class FeishuCLI:
                     raise FeishuError("Invalid or repeated pagination cursor. Retry this window.")
                 cursors.add(token)
 
-    def send_text(self, recipient: str, text: str, idempotency_key: str) -> str:
+    def send_text(self, recipient: str, text: str, idempotency_key: str, *, bot_app_id: str | None = None) -> str:
         """Send literal text to the explicitly selected user or chat; return Feishu's receipt."""
         if not (_id(recipient, "ou_") or _id(recipient, "oc_")):
             raise ValueError("Expected a recipient open ID (ou_) or chat ID (oc_).")
         if not isinstance(text, str) or not text.strip() or not isinstance(idempotency_key, str) or not idempotency_key.strip():
             raise ValueError("Nonempty text and a stable idempotency key are required.")
+        identity, scopes = "user", _SEND_SCOPES
+        if bot_app_id is not None:
+            if not _id(recipient, "oc_") or not _id(bot_app_id, "cli_"):
+                raise ValueError("A bot send requires an explicit group chat ID and a bound Feishu App ID.")
+            try:
+                auth = self._call("auth", "status", "--json", hint="Check the bound Feishu bot configuration.")
+            except FeishuError:
+                raise FeishuSenderUnavailable("Send not attempted: could not verify the bound Feishu bot.") from None
+            identities = auth.get("identities")
+            bot = identities.get("bot") if isinstance(identities, dict) else None
+            if auth.get("appId") != bot_app_id or not isinstance(bot, dict) or bot.get("available") is not True:
+                raise FeishuSenderUnavailable(
+                    "Send not attempted: the bound Feishu bot is unavailable or the App ID changed."
+                )
+            identity, scopes = "bot", "im:message:send_as_bot"
         flag = "--user-id" if recipient.startswith("ou_") else "--chat-id"
         result = self._call(
-            "im", "+messages-send", "--as", "user", flag, recipient, "--msg-type", "text",
+            "im", "+messages-send", "--as", identity, flag, recipient, "--msg-type", "text",
             "--content", "-", "--idempotency-key", idempotency_key, "--json",
             body=json.dumps({"text": text}, ensure_ascii=False),
-            hint=f"Delivery is unconfirmed. Reuse the same idempotency key and check {_SEND_SCOPES}.",
+            hint=f"Delivery is unconfirmed. Reuse the same idempotency key and check {scopes}.",
         )
         data = result.get("data", result)
         if not isinstance(data, dict) or not _id(data.get("message_id"), "om_"):
             raise FeishuError("Delivery is unconfirmed: Feishu returned no message ID. Keep the same idempotency key.")
+        # Older user-mode CLI receipts may omit identity or chat_id. Bot routes
+        # are explicitly bound, so require affirmative evidence for both fields.
+        if (identity == "bot" or "identity" in result) and result.get("identity") != identity:
+            raise FeishuError("Delivery is unconfirmed: the receipt did not verify the requested sender identity.")
+        if flag == "--chat-id" and (identity == "bot" or "chat_id" in data) and data.get("chat_id") != recipient:
+            raise FeishuError("Delivery is unconfirmed: the receipt did not verify the requested destination chat.")
         return data["message_id"]
 
 

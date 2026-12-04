@@ -1,6 +1,6 @@
 # Feishu Agent Bridge
 
-把发给你的飞书私聊和群内 @本人变成带编号的任务。桥接可以在终端、邮箱或支持 HTTPS webhook 的 Bot 中提醒你。你再选择智能体和项目；需要回信时，桥接用你的飞书身份把指定正文发给指定收件人。
+把发给你的飞书私聊和群内 @本人变成带编号的任务。桥接可以在终端、邮箱或支持 HTTPS webhook 的 Bot 中提醒你。你再选择智能体和项目。回信默认以你的飞书身份发送，也可以给指定群配置应用机器人作为发送方。
 
 ```text
 飞书私聊 / 群内 @我 → 本机轮询 → 任务编号 → 终端 / 邮件 / webhook
@@ -48,6 +48,8 @@ feishu-agent-bridge send F_YOUR_TASK --to original --result YOUR_OPERATION_ID
 
 将 `F_YOUR_TASK` 替换成收到的完整 `F-…` 编号。`run` 返回操作 `id` 和模型最终回答。最后一条命令只预览；确认要发送这份回答时，在同一条命令末尾加 `--confirm`。`original` 是来信所属会话，也可明确给出飞书用户 `ou_…` 或群 `oc_…`。需要处理代码时给 `run` 加 `--project` 和本机项目路径。多套配置并行使用时，在子命令之前传 `--config`。
 
+要让指定群由机器人发消息，在 `[feishu.bot_chats]` 中填写群 ID 和应用 ID。预览的 `identity` 显示发送身份，机器人预览还会显示 `bot_app_id`。同事仍然私聊你、在群里 @你，收件设置沿用原配置。[指定群的机器人发信配置](docs/feishu-setup.md#指定群使用机器人发信)
+
 ## 自定义智能体和通知
 
 | 配置类型 | 选项 |
@@ -92,7 +94,7 @@ feishu-agent-bridge control
 - 需要给网页或手机接入时，由入口验证操作者并限定项目、收件人和动作。本地智能体以启动用户的权限运行。对外发信要求明确的收件人和正文，桥接可以引用同一任务已成功的完整模型答复。
 - 相同任务和参数会返回已有操作记录。模型操作需要明确重跑时才加 `--new-attempt`。中断的运行可能停在 `started`。发信回执不确定时记录 `unknown` 并停止自动重发，应先检查目标会话。
 - 自动化测试：`python -m unittest discover -s tests -v`。测试用本地子进程和模拟服务覆盖协议、时间边界、重复请求、错误与回执。正式接入时，还需在自己的飞书租户、模型账号、邮箱和手机上验证实际送达。
-- Windows 和 Linux 均已跑通上述 28 项测试和离线演示。另在 Windows 临时目录用真实账号验证了 Antigravity CLI 和 Grok Build 中文社区版的问候与最终答复提取。Codex、Claude Code、Gemini CLI 和 Cursor Agent 的验证使用本地模拟子进程。
+- Windows 和 Linux 均已跑通上述 35 项测试和离线演示。另在 Windows 临时目录用真实账号验证了 Antigravity CLI 和 Grok Build 中文社区版的问候与最终答复提取。Codex、Claude Code、Gemini CLI 和 Cursor Agent 的验证使用本地模拟子进程。
 - 若要在自己的 GitHub 仓库持续运行测试，可将 [GitHub Actions 模板](examples/github-actions.yml) 放到 `.github/workflows/test.yml`。模板覆盖 Windows、Ubuntu 和两个 Python 版本。
 
 本项目为独立社区工具，以 [MIT 许可证](LICENSE) 发布。
